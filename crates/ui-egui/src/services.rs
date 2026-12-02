@@ -29,10 +29,6 @@ pub struct Services {
     pub pick_save: Option<Box<dyn Fn(&str, &Path) -> Option<PathBuf>>>,
     /// The folder to start in.
     pub pick_folder: Option<Box<dyn Fn(&Path) -> Option<PathBuf>>>,
-    /// The app binary's last step as the app leaves, run once at the end of its `on_exit`. On
-    /// macOS every quit ends the process inside AppKit's terminate, after eframe's `on_exit`, so
-    /// code after `eframe::run_native` never runs there.
-    pub at_exit: Option<AtExitFn>,
     /// Where set, [`Self::ask`] shows dialogs with this and the answer arrives in a later frame.
     /// macOS needs it: a panel run modally inside the window's event handler gets the window events
     /// of its own resizing sent back into that handler, and winit aborts the app.
@@ -43,6 +39,10 @@ pub struct Services {
     pub picked: Option<(String, Vec<PathBuf>)>,
     /// A dialog that could not be shown; the app moves it to the status line.
     pub error: Option<String>,
+    /// The app binary's last step as the app leaves, run once at the end of its `on_exit`. On
+    /// macOS every quit ends the process inside AppKit's terminate, after eframe's `on_exit`, so
+    /// code after `eframe::run_native` never runs there.
+    pub at_exit: Option<AtExitFn>,
 }
 
 /// Runs once when the app leaves ([`Services::at_exit`]).
@@ -56,7 +56,9 @@ impl Services {
             at_exit();
         }
     }
+}
 
+impl Services {
     /// Shows `pick` for `tag` (one dialog at a time). The path picked is then [`Self::take`]n with
     /// the same tag: at once with the blocking pickers, in a later frame with `start_pick`.
     pub fn ask(&mut self, tag: &str, pick: Pick) {
