@@ -54,7 +54,7 @@ impl eframe::App for App {
         }
         #[cfg(target_os = "macos")]
         if let Some(menu) = &mut self.3 {
-            menu.process(&mut self.0);
+            menu.process(&mut self.0, ctx);
         }
         self.0.guarded(|app| app.logic(ctx));
         #[cfg(target_os = "macos")]

@@ -1,13 +1,16 @@
 //! macOS system menu bar. All actions use the same menu dispatch as the egui host.
+use muda::accelerator::Accelerator;
 use muda::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSApplication;
-use soundcraft_ui_egui::{SoundApp, menus};
+use soundcraft_ui_egui::{SoundApp, menus, shortcuts};
 use std::sync::mpsc::{Receiver, channel};
 
 struct Entry {
     item: CheckMenuItem,
     command: Option<String>,
+    /// The shortcut the menu shows as the item's key equivalent (`accelerator`).
+    shortcut: Option<&'static str>,
     path: String,
     enabled: bool,
     checked: bool,
@@ -75,14 +78,15 @@ impl NativeMenu {
 
     fn add_item(&mut self, app: &SoundApp, parent: &Submenu, label: &str, path: &str, command: Option<String>) -> muda::Result<()> {
         let (enabled, checked) = menus::item_state(app, path, command.as_deref());
-        // egui owns keyboard shortcuts, so a key press is dispatched only once.
-        let item = CheckMenuItem::new(label, enabled, checked, None);
+        let shortcut = command.as_deref().and_then(menus::shortcut_for);
+        let item = CheckMenuItem::new(label, enabled, checked, shortcut.and_then(accelerator));
         parent.append(&item)?;
-        self.entries.push(Entry { item, command, path: path.into(), enabled, checked });
+        self.entries.push(Entry { item, command, shortcut, path: path.into(), enabled, checked });
         Ok(())
     }
 
-    pub fn process(&mut self, app: &mut SoundApp) {
+    pub fn process(&mut self, app: &mut SoundApp, ctx: &egui::Context) {
+        let held = ctx.input(|i| i.modifiers);
         while let Ok(event) = self.events.try_recv() {
             // A click changes state (and Cocoa flips the item's check mark): sync on the next pass.
             self.last_sync = None;
@@ -91,6 +95,22 @@ impl NativeMenu {
             {
                 let ns = NSApplication::sharedApplication(mtm);
                 if event.id == "hide" { ns.hide(None) } else { ns.hideOtherApplications(None) }
+            } else if let Some(entry) = self.entries.iter().find(|e| e.item.id() == &event.id)
+                && let Some(command) = &entry.command
+                && command != "app.quit"
+                && let Some((key, modifiers)) = entry.shortcut.and_then(|s| pressed(s, held))
+            {
+                // Chosen from the keyboard: AppKit took the key for the menu, so it goes on to the window as the key
+                // it was, and the app's own key rules decide (a text field, a dialog, the session view). Quit is run,
+                // not pressed: a dialog holding the keys would swallow ⌘Q.
+                match command.as_str() {
+                    // The system clipboard events, as egui-winit makes them from these keys.
+                    "edit.copy" => ctx.send_viewport_cmd(egui::ViewportCommand::RequestCopy),
+                    "edit.cut" => ctx.send_viewport_cmd(egui::ViewportCommand::RequestCut),
+                    "edit.paste" => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
+                    _ => ctx.input_mut(|i| i.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers })),
+                }
+                ctx.request_repaint();
             } else if let Some(entry) = self.entries.iter().find(|e| e.item.id() == &event.id)
                 && let Some(command) = &entry.command
                 && menus::item_state(app, &entry.path, Some(command)).0
@@ -132,9 +152,52 @@ impl NativeMenu {
     }
 }
 
+/// The key equivalent the menu shows for a shortcut: ⌘ chords only, so AppKit never takes a plain key, an F-key or a
+/// Control chord from a text field. Descriptive shortcuts ("Cmd+Alt+0-5") have none.
+fn accelerator(shortcut: &str) -> Option<Accelerator> {
+    let (mods, _) = shortcuts::parse(shortcut)?;
+    if mods.command { shortcut.parse().ok() } else { None }
+}
+
+/// The key press an item's shortcut stands for when the modifiers held now are the shortcut's: the item was chosen
+/// from the keyboard. `None` for a click.
+fn pressed(shortcut: &str, held: egui::Modifiers) -> Option<(egui::Key, egui::Modifiers)> {
+    accelerator(shortcut)?;
+    let (want, key) = shortcuts::parse(shortcut)?;
+    (held.command && held.shift == want.shift && held.alt == want.alt && held.ctrl == want.ctrl).then_some((key, held))
+}
+
 impl Drop for NativeMenu {
     fn drop(&mut self) {
         self.menu.remove_for_nsapp();
         MenuEvent::set_event_handler(None::<fn(MenuEvent)>);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{accelerator, pressed};
+    use egui::{Key, Modifiers};
+
+    /// Every ⌘ shortcut a menu item names shows as its key equivalent, so a new key name muda does not read is caught.
+    #[test]
+    fn every_command_chord_is_a_key_equivalent() {
+        let ids = soundcraft_engine::command_specs().iter().map(|c| c.id).chain(soundcraft_ui_egui::menus::UI_COMMANDS.iter().map(|c| c.0));
+        for id in ids {
+            if let Some(s) = soundcraft_ui_egui::menus::shortcut_for(id)
+                && soundcraft_ui_egui::shortcuts::parse(s).is_some_and(|(m, _)| m.command)
+            {
+                assert!(accelerator(s).is_some(), "{id}: {s}");
+            }
+        }
+        assert!(accelerator("Shift+R").is_none() && accelerator("Ctrl+Up").is_none(), "no ⌘, no key equivalent");
+    }
+
+    #[test]
+    fn only_the_shortcuts_own_modifiers_read_as_its_key() {
+        let cmd = Modifiers { command: true, mac_cmd: true, ..Modifiers::NONE };
+        assert_eq!(pressed("Cmd+Shift+S", Modifiers { shift: true, ..cmd }).map(|(k, _)| k), Some(Key::S));
+        assert!(pressed("Cmd+Shift+S", cmd).is_none(), "Shift not held");
+        assert!(pressed("Cmd+S", Modifiers::NONE).is_none(), "a click");
     }
 }
