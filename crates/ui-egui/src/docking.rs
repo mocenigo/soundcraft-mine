@@ -765,9 +765,10 @@ pub fn show(app: &mut crate::SoundApp, ui: &mut egui::Ui, window: crate::MainWin
     let shown = app.docks.shown(edit, &workspace);
     // The specs leave the app while its panels borrow it, and come back with their revision.
     let specs = std::mem::take(&mut app.docks.specs);
-    // Floating windows stay inside the app window; a drop at an empty window edge makes a dock there, and the top and
-    // bottom edges take frames (`DockConfig::default()`).
-    let config = DockConfig::default().native_windows(false);
+    // On macOS a floating panel is a window of its own, which stays in front of the app's windows; elsewhere floating
+    // windows stay inside the app window. A drop at an empty window edge makes a dock there, and the top and bottom
+    // edges take frames (`DockConfig::default()`).
+    let config = DockConfig::default().native_windows(cfg!(target_os = "macos"));
     let output = ui
         .push_id(area_id(window), |ui| {
             let mut panels = Panels { app: &mut *app, edit };
