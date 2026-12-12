@@ -75,7 +75,21 @@ pub(crate) enum Size {
 /// translated here; the window stays the same one in any language), in front of the main window, sized as `size` says. Returns whether the OS
 /// window was asked to close (its close button), which the dialog takes as Cancel or Close. `body` reads its keys from
 /// the window it is in; egui may draw it more than once a frame.
-pub(crate) fn show(ctx: &Context, window: egui::Window<'_>, title: &str, modal: bool, size: Size, mut body: impl FnMut(&mut Ui)) -> bool {
+pub(crate) fn show(ctx: &Context, window: egui::Window<'_>, title: &str, modal: bool, size: Size, body: impl FnMut(&mut Ui)) -> bool {
+    show_as(ctx, window, title, modal, !modal, size, body)
+}
+
+/// `show`, choosing whether the OS window is a utility panel on macOS (`panel`: the small title bar), which tool
+/// windows are and most modal dialogs are not.
+pub(crate) fn show_as(
+    ctx: &Context,
+    window: egui::Window<'_>,
+    title: &str,
+    modal: bool,
+    panel: bool,
+    size: Size,
+    mut body: impl FnMut(&mut Ui),
+) -> bool {
     if !native(ctx) {
         window.show(ctx, body);
         return false;
@@ -105,12 +119,12 @@ pub(crate) fn show(ctx: &Context, window: egui::Window<'_>, title: &str, modal: 
     if !open || size == Size::Content {
         builder = builder.with_inner_size(placement.size);
     }
-    let mut builder = builder.with_resizable(size != Size::Content).with_minimize_button(false).with_maximize_button(false);
-    // A modal stands above the app's other windows while the app is active, as craft-libs' app-modal windows do
-    // (`WindowLevel::standing`): a press on a blocked window leaves it in front, not raised again after. With the app
-    // away it is an ordinary window, behind the other app's.
+    let mut builder = builder.with_resizable(size != Size::Content).with_minimize_button(false).with_maximize_button(false).with_panel(panel);
+    // A modal or a utility panel stands above the app's other windows while the app is active, as craft-libs' app-modal
+    // windows do (`WindowLevel::standing`): a press on another window (blocked, or a tool window's document) leaves it
+    // in front. With the app away it is an ordinary window, behind the other app's.
     let active = ctx.input(|input| input.raw.viewports.values().any(|info| info.focused == Some(true)));
-    if modal {
+    if modal || panel {
         builder = builder.with_window_level(if active { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal });
     }
     if let Size::Free(_, min) = size {

@@ -72,7 +72,9 @@ fn apply_customization(app: &mut SoundApp, ctx: &egui::Context) {
     let want = (app.extra.ui_scale.clamp(0.75, 1.5), reduce);
     // Rescaling mid-drag would move the Interface scale slider out from under the pointer, in whichever window it is.
     let viewports: Vec<egui::ViewportId> = ctx.input(|i| i.raw.viewports.keys().copied().collect());
-    if app.extra.applied == Some(want) || viewports.into_iter().any(|id| ctx.input_for(id, |i| i.pointer.any_down())) {
+    let held = ctx.input(|i| i.pointer.any_down())
+        || (crate::os_dialog::native(ctx) && viewports.into_iter().any(|id| ctx.input_for(id, |i| i.pointer.any_down())));
+    if app.extra.applied == Some(want) || held {
         return;
     }
     // Only touch the zoom once the user has changed it, so platform scaling stays untouched.
