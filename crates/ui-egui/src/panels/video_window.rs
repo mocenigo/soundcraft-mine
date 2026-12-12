@@ -72,12 +72,19 @@ fn video(app: &mut SoundApp, ctx: &egui::Context) {
         .clamp(0.2, 5.0);
     let mut open = true;
     let mut burn = app.ui.video_burn_in;
-    egui::Window::new(crate::localization::text("Video"))
+    let window = egui::Window::new(crate::localization::text("Video"))
         .id(egui::Id::unique("Video"))
         .open(&mut open)
         .default_size(vec2(480.0, 480.0 / aspect + 28.0))
-        .resizable(true)
-        .show(ctx, |ui| {
+        .resizable(true);
+    if crate::os_dialog::show_as(
+        ctx,
+        window,
+        "Video",
+        false,
+        false,
+        crate::os_dialog::Size::Free(vec2(480.0, 480.0 / aspect + 28.0), egui::Vec2::ZERO),
+        |ui| {
             ui.horizontal(|ui| {
                 crate::widgets::checkbox(ui, &mut burn, crate::localization::text("Timecode burn-in"));
                 let text = video_status_text(app, pic.as_ref());
@@ -103,7 +110,10 @@ fn video(app: &mut SoundApp, ctx: &egui::Context) {
                 painter.rect_filled(Rect::from_min_size(at, galley.size()).expand2(vec2(6.0, 2.0)), 2.0, Color32::from_black_alpha(200));
                 painter.galley(at, galley, Color32::WHITE);
             }
-        });
+        },
+    ) {
+        open = false;
+    }
     app.ui.video_burn_in = burn;
     if !open {
         app.ui.show_video = false;
@@ -142,12 +152,19 @@ fn universe(app: &mut SoundApp, ctx: &egui::Context) {
     let pos = app.position();
     let mut open = true;
     let mut locate = None;
-    egui::Window::new(crate::localization::text("Video Universe"))
+    let window = egui::Window::new(crate::localization::text("Video Universe"))
         .id(egui::Id::unique("Video Universe"))
         .open(&mut open)
         .default_size(vec2(640.0, 90.0))
-        .resizable(true)
-        .show(ctx, |ui| {
+        .resizable(true);
+    if crate::os_dialog::show_as(
+        ctx,
+        window,
+        "Video Universe",
+        false,
+        false,
+        crate::os_dialog::Size::Free(vec2(640.0, 90.0), egui::Vec2::ZERO),
+        |ui| {
             let avail = ui.available_rect_before_wrap();
             let (r, resp) = ui.allocate_exact_size(vec2(avail.width().max(120.0), 64.0), Sense::click_and_drag());
             let painter = ui.painter_at(r);
@@ -203,7 +220,10 @@ fn universe(app: &mut SoundApp, ctx: &egui::Context) {
             {
                 locate = Some((((p.x - r.min.x) / r.width()).clamp(0.0, 1.0) * end as f32) as i64);
             }
-        });
+        },
+    ) {
+        open = false;
+    }
     if let Some(at) = locate {
         let _ = app.run("transport.locate", json!({"at": at}));
         let _ = app.run("edit.select", json!({"start": at, "end": at}));

@@ -93,7 +93,7 @@ fn win_sized(ctx: &egui::Context, open: &mut bool, title: &str, size: egui::Vec2
     }
     // The title is translated for display, but the id keeps the English source so a language
     // switch does not move or resize the window.
-    let window = egui::Window::new(crate::localization::text(title)).id(egui::Id::unique(title)).open(open).collapsible(false).default_size(size);
+    let window = egui::Window::new(crate::localization::text(title)).id(egui::Id::unique(title)).open(open).default_size(size);
     if crate::os_dialog::show(ctx, window, title, false, os_size, body) {
         *open = false;
     }
