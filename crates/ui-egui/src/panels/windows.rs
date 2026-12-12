@@ -83,13 +83,18 @@ fn audio_health(app: &mut SoundApp, ctx: &egui::Context) {
 
 /// A tool window: an OS window of its own where dialogs are (`os_dialog`), modeless, otherwise an egui window.
 fn win(ctx: &egui::Context, open: &mut bool, title: &str, size: egui::Vec2, body: impl FnMut(&mut egui::Ui)) {
+    win_sized(ctx, open, title, size, crate::os_dialog::Size::Free(size, egui::Vec2::ZERO), body);
+}
+
+/// `win` with the OS window's sizing rule (`os_dialog::Size`).
+fn win_sized(ctx: &egui::Context, open: &mut bool, title: &str, size: egui::Vec2, os_size: crate::os_dialog::Size, body: impl FnMut(&mut egui::Ui)) {
     if !*open {
         return;
     }
     // The title is translated for display, but the id keeps the English source so a language
     // switch does not move or resize the window.
-    let window = egui::Window::new(crate::localization::text(title)).id(egui::Id::unique(title)).open(open).default_size(size);
-    if crate::os_dialog::show(ctx, window, title, false, crate::os_dialog::Size::Free(size, egui::Vec2::ZERO), body) {
+    let window = egui::Window::new(crate::localization::text(title)).id(egui::Id::unique(title)).open(open).collapsible(false).default_size(size);
+    if crate::os_dialog::show(ctx, window, title, false, os_size, body) {
         *open = false;
     }
 }
@@ -955,7 +960,9 @@ pub fn io_setup(app: &mut SoundApp, ctx: &egui::Context) {
 pub fn shortcuts_window(app: &mut SoundApp, ctx: &egui::Context) {
     let mut open = app.ui.show_shortcuts;
     let mac = ctx.os().is_mac();
-    win(ctx, &mut open, "Keyboard Shortcuts", vec2(520.0, 480.0), |ui| {
+    // Its width fits the columns; it grows only in height (the list scrolls).
+    let size = vec2(520.0, 480.0);
+    win_sized(ctx, &mut open, "Keyboard Shortcuts", size, crate::os_dialog::Size::Height(size), |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| {
             egui::Grid::new("sc").num_columns(3).striped(true).show(ui, |ui| {
                 // The chords the menus show on this platform (`menus::shortcut_on`): on macOS ⌘, is Preferences.
