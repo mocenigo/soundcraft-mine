@@ -4,7 +4,8 @@
 //!
 //! `--control <port>` (or `SOUNDCRAFT_CONTROL_PORT`) starts a localhost JSON-lines control server
 //! (`0` picks a free port and prints it): `{"id":1,"method":"ui.inspect","params":{}}` →
-//! `{"id":1,"ok":true,"result":…}`. See `soundcraft_ui_egui::control` for the methods.
+//! `{"id":1,"ok":true,"result":…}`, after signing in with the run's token (see [`control_server`]).
+//! See `soundcraft_ui_egui::control` for the methods.
 //!
 //! `log` records go to standard error and `<settings dir>/logs/soundcraft.log` (`RUST_LOG` sets the
 //! levels); see [`logging`].
@@ -24,8 +25,6 @@ mod launch_profile;
 mod logging;
 #[cfg(target_os = "macos")]
 mod native_menu;
-#[cfg(all(test, target_os = "macos"))]
-mod native_menu_tests;
 mod nightly_session;
 mod process_identity;
 #[cfg(target_os = "macos")]
@@ -123,13 +122,8 @@ impl eframe::App for App {
     /// Forward raw input to the shared app hook so scripted gestures and host-key protection behave like the desktop
     /// shell.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        // First: the app's hook finds its scripted keys by their place after the host's input.
-        #[cfg(target_os = "macos")]
-        if let Some(menu) = &mut self.3 {
-            menu.raw_input(ctx, raw);
-        }
         self.0.raw_input_hook(ctx, raw);
-        self.0.before_input(ctx);
+        self.0.before_input(ctx, raw);
     }
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         soundcraft_ui_egui::framework::before_ui(ui.ctx(), &*frame);
@@ -188,7 +182,7 @@ fn save_prefs(env: &Env, ui: &UiState) {
 /// The file types an open dialog for `purpose` offers: (name, extensions).
 fn open_filter(purpose: &str) -> (&'static str, Vec<&'static str>) {
     match purpose {
-        "session.open" => ("SoundCraft Session", vec!["scraft"]),
+        "session.open" | "session.new" => ("SoundCraft Session", vec!["scraft"]),
         "file.import_aaf" => ("AAF session data", vec!["aaf"]),
         "file.import_midi" => ("MIDI", vec!["mid", "midi", "smf"]),
         _ => ("Audio", craft_audio::DECODE_EXTENSIONS.to_vec()),
@@ -426,6 +420,11 @@ fn main() -> eframe::Result {
     }
 
     let mut engine = if demo { soundcraft_engine::demo::demo_engine() } else { Engine::default() };
+    // Plugin favorites and hidden plugins are kept per user, beside `ui.json`; with saved
+    // preferences turned off they last for this run only.
+    if let Some(dir) = env.config_dir.as_ref().filter(|_| env.prefs_enabled()) {
+        engine.set_settings_dir(dir);
+    }
     let prefs = load_prefs(&env).unwrap_or_default();
     #[cfg(any(unix, windows))]
     {
@@ -440,17 +439,13 @@ fn main() -> eframe::Result {
             .with_min_inner_size([960.0, 600.0])
             .with_drag_and_drop(true)
             .with_app_id(os_window::app_id()),
+        // Cmd/Ctrl+X/C/V arrive as keys, for Edit › Cut, Copy and Paste on clips; text fields get
+        // them back as clipboard events from `shortcuts::clipboard_keys` (#1473).
+        clipboard_shortcuts: false,
         ..Default::default()
     };
     if let Some(icon) = app_icon() {
         options.viewport = options.viewport.with_icon(icon);
-    }
-    // The menu bar's key equivalents for the Mix window, whose input the app's hook doesn't see.
-    #[cfg(target_os = "macos")]
-    let other_viewports = Arc::new(native_menu::OtherViewports::default());
-    #[cfg(target_os = "macos")]
-    {
-        options.viewport_hooks = Some(other_viewports.clone());
     }
     // Before eframe creates the wgpu instance: default Windows to DirectX 12 with FXC (see graphics.rs).
     #[cfg(target_os = "windows")]
@@ -491,7 +486,10 @@ fn main() -> eframe::Result {
     let finish_at_exit = {
         let shared = nightly_session.clone();
         let shown = unclean_notice_shown.clone();
-        move || nightly_session::finish_once(&shared, shown.load(std::sync::atomic::Ordering::Relaxed))
+        move || {
+            control_server::remove_token();
+            nightly_session::finish_once(&shared, shown.load(std::sync::atomic::Ordering::Relaxed));
+        }
     };
     let result = eframe::run_native(
         os_window::name_for(os_window::identity()),
@@ -515,11 +513,12 @@ fn main() -> eframe::Result {
             app.autosave_dir = env.config_dir.as_ref().map(|d| d.join("Autosave"));
             app.leftovers = app.autosave_dir.as_deref().map(soundcraft_engine::autosave::leftovers).unwrap_or_default();
             app.preset_dir = env.config_dir.as_ref().map(|d| d.join("Presets"));
+            app.dialogs.template_dir = env.config_dir.as_ref().map(|d| d.join("Templates"));
             app.extra.ui_scale = prefs.ui_scale;
             app.ui = prefs;
             // The Nightly window has no control server: no inherited port, no stable token file.
             if let Some(port) = control_port.filter(|_| !launch_profile::current().is_nightly()) {
-                let rx = control_server::start(port, cc.egui_ctx.clone());
+                let rx = control_server::start(port, cc.egui_ctx.clone(), env.config_dir.as_deref());
                 app = app.with_control(rx);
             }
             // Agents in the open window: while agents may use SoundCraft (Let AI agents use this window on
@@ -546,7 +545,7 @@ fn main() -> eframe::Result {
             }
             // If the system menu bar cannot be built, keep the egui menu bar rather than fail to start.
             #[cfg(target_os = "macos")]
-            let menu = match native_menu::NativeMenu::new(&app, &cc.egui_ctx, other_viewports) {
+            let menu = match native_menu::NativeMenu::new(&app, &cc.egui_ctx) {
                 Ok(m) => {
                     app.native_menu_bar = true;
                     Some(m)
@@ -567,6 +566,7 @@ fn main() -> eframe::Result {
     );
     // A controlled return, even for a handled start-up error. On macOS a window that was created
     // has already finished in its exit hook, so this is then a no-op.
+    control_server::remove_token();
     nightly_session::finish_once(&nightly_session, unclean_notice_shown.load(std::sync::atomic::Ordering::Relaxed));
     result
 }

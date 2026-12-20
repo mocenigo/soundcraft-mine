@@ -177,7 +177,7 @@ pub fn show(app: &mut SoundApp, ctx: &egui::Context) {
             window,
             "Import Session Data — AAF",
             false,
-            crate::os_dialog::Size::Free(egui::Vec2::from([1080.0, 690.0]), egui::Vec2::from([850.0, 560.0])),
+            crate::os_dialog::Size::Free(egui::vec2(1080., 690.), egui::vec2(850., 560.)),
             |ui| {
                 ui.horizontal(|ui| {
                     ui.label("AAF file");
@@ -191,7 +191,6 @@ pub fn show(app: &mut SoundApp, ctx: &egui::Context) {
                     if edited {
                         state.path_edited(&before);
                     }
-                    // Through `ask`, as a sheet on macOS: a blocking picker there crashes on resize
                     if ui.add_enabled(state.busy.is_none(), egui::Button::new("Browse…")).clicked() {
                         app.services.ask("import_aaf", crate::services::Pick::Open("file.import_aaf".into()));
                     }
