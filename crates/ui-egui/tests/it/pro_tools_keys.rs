@@ -377,6 +377,6 @@ fn on_macos_command_comma_opens_preferences_and_elsewhere_control_comma_does_not
     for (os, command) in OSES {
         let (ctx, mut app) = rig(os);
         press(&ctx, &mut app, Key::Comma, command);
-        assert_eq!(app.ui.show_preferences, os == OperatingSystem::Mac, "{os:?}");
+        assert_eq!(app.ui.show_preferences, os == OperatingSystem::Mac && cfg!(target_os = "macos"), "{os:?}");
     }
 }

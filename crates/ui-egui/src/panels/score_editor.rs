@@ -40,11 +40,18 @@ pub fn show(app: &mut SoundApp, ctx: &egui::Context) {
     if !open {
         return;
     }
-    egui::Window::new(crate::localization::text("Score Editor"))
+    let window = egui::Window::new(crate::localization::text("Score Editor"))
         .id(egui::Id::unique("Score Editor"))
         .open(&mut open)
-        .default_size(vec2(900.0, 340.0))
-        .show(ctx, |ui| {
+        .default_size(vec2(900.0, 340.0));
+    if crate::os_dialog::show_as(
+        ctx,
+        window,
+        "Score Editor",
+        false,
+        false,
+        crate::os_dialog::Size::Free(vec2(900.0, 340.0), egui::Vec2::ZERO),
+        |ui| {
             let Some(cid) = crate::midi_editor::target_clip(app) else {
                 ui.label(crate::localization::text("Select a MIDI clip or MIDI track."));
                 return;
@@ -158,7 +165,10 @@ pub fn show(app: &mut SoundApp, ctx: &egui::Context) {
                 egui::RichText::new(crate::localization::text("Notation view of the MIDI clip; edit notes in the MIDI Editor or Event List."))
                     .small(),
             );
-        });
+        },
+    ) {
+        open = false;
+    }
     app.ui.show_score = open;
 }
 

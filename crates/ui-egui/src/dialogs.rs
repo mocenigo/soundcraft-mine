@@ -1074,6 +1074,7 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
     };
     filter_floating_dialog_keys(app, ctx, d.floats());
     let floating = d.floats();
+    let panel = matches!(d, Dialog::Session { .. });
     let body = |ui: &mut egui::Ui| {
         let context = ui.ctx().clone();
         let ctx = &context;
@@ -1293,7 +1294,7 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
     app.dialogs.floating_layer = if shared || floating {
         window.hidden_when(shared, &mut hidden).show(ctx, body).filter(|_| floating).map(|r| r.response.layer_id)
     } else {
-        let closed = crate::os_dialog::show(ctx, window, &title, true, crate::os_dialog::Size::Content, body);
+        let closed = crate::os_dialog::show_as(ctx, window, &title, true, panel, crate::os_dialog::Size::Content, body);
         esc |= closed;
         None
     };

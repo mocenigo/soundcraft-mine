@@ -840,22 +840,37 @@ pub fn show(app: &mut SoundApp, ctx: &egui::Context) {
             let (icon_rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
             crate::icons::draw(ui.painter(), icon_rect.shrink(1.0), "zoom", Tokens::current().text_dim);
             let search_label = ui.label(crate::localization::text("Search"));
-            // Clear is laid out first, from the right, and the field takes what it leaves: a field that took the whole
-            // row would push Clear out and widen a window that takes its content's size.
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !search.is_empty() && ui.small_button(crate::localization::text("Clear")).clicked() {
-                    search.clear();
-                }
+            // In a window of its own Clear is laid out first, from the right, and the field takes what it leaves: a field
+            // that took the whole row would push Clear out and widen a window that takes its content's size.
+            if native {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if !search.is_empty() && ui.small_button(crate::localization::text("Clear")).clicked() {
+                        search.clear();
+                    }
+                    let edit = egui::TextEdit::singleline(&mut search)
+                        .id(egui::Id::unique("preferences_search"))
+                        .hint_text(crate::localization::text("Type to search preferences"))
+                        .desired_width(ui.available_width());
+                    ui.add(edit).labelled_by(search_label.id);
+                });
+            } else {
                 let edit = egui::TextEdit::singleline(&mut search)
                     .id(egui::Id::unique("preferences_search"))
                     .hint_text(crate::localization::text("Type to search preferences"))
-                    .desired_width(ui.available_width());
+                    .desired_width(f32::INFINITY);
                 ui.add(edit).labelled_by(search_label.id);
-            });
+                if !search.is_empty() && ui.small_button(crate::localization::text("Clear")).clicked() {
+                    search.clear();
+                }
+            }
         });
         ui.add_space(4.0);
         tabs(ui, &mut page, &search, agents_shown);
-        ui.add_space(6.0);
+        if native {
+            ui.add_space(6.0);
+        } else {
+            ui.separator();
+        }
 
         // Reserve the same body height on every page. Only screens shorter than the normal window
         // get an emergency scroll area, keeping the footer reachable without changing tall-screen
@@ -1043,6 +1058,25 @@ fn agents_page(_: &mut SoundApp, _: &mut egui::Ui) {}
 /// page follows them when `agents` is set.
 fn tabs(ui: &mut egui::Ui, page: &mut PreferencesPage, search: &str, agents: bool) {
     let t = Tokens::current();
+    // Folder tabs in a window of its own (macOS); elsewhere the in-window tabs as before.
+    if !crate::os_dialog::native(ui.ctx()) {
+        egui::ScrollArea::horizontal().id_salt("preferences_tabs").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for candidate in PreferencesPage::ALL.into_iter().chain(agents.then_some(PreferencesPage::Agents)) {
+                    let hit = page_matches(candidate, search);
+                    let text = if !search.is_empty() && hit {
+                        RichText::new(crate::localization::text(candidate.label())).color(t.meter_yellow)
+                    } else {
+                        RichText::new(crate::localization::text(candidate.label()))
+                    };
+                    if ui.selectable_label(*page == candidate, text).clicked() {
+                        *page = candidate;
+                    }
+                }
+            });
+        });
+        return;
+    }
     let pages: Vec<_> = PreferencesPage::ALL.into_iter().chain(agents.then_some(PreferencesPage::Agents)).collect();
     let labels = pages.iter().map(|candidate| {
         let text = RichText::new(crate::localization::text(candidate.label()));
@@ -1169,24 +1203,24 @@ fn section_frame(ui: &mut egui::Ui, section: Section, search: &str, add_contents
     let t = Tokens::current();
     let section_hit = text_matches(&bilingual(section.title), search);
     let highlight = !search.is_empty() && section_hit;
-    // The highlight is painted over the 1 pt border: a wider frame stroke would move the section's content.
-    let shown = egui::Frame::new().fill(t.panel_bg2).stroke(Stroke::new(1.0, t.border)).corner_radius(3.0).inner_margin(egui::Margin::same(6)).show(
-        ui,
-        |ui| {
-            ui.set_min_width((ui.available_width() - 12.0).max(280.0));
-            egui::Frame::new().fill(t.toolbar_group).inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
-                let title = if !search.is_empty() && section_hit {
-                    RichText::new(crate::localization::text(section.title)).strong().color(t.meter_yellow)
-                } else {
-                    RichText::new(crate::localization::text(section.title)).strong()
-                };
-                ui.label(title);
-            });
-            ui.add_space(3.0);
-            add_contents(ui);
-        },
-    );
-    if highlight {
+    // In a window of its own the highlight is painted over the 1 pt border: a wider frame stroke would move the
+    // section's content. Elsewhere the frame's own stroke, as before.
+    let over = crate::os_dialog::native(ui.ctx());
+    let stroke = if highlight && !over { Stroke::new(1.5, t.meter_yellow) } else { Stroke::new(1.0, t.border) };
+    let shown = egui::Frame::new().fill(t.panel_bg2).stroke(stroke).corner_radius(3.0).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
+        ui.set_min_width((ui.available_width() - 12.0).max(280.0));
+        egui::Frame::new().fill(t.toolbar_group).inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
+            let title = if !search.is_empty() && section_hit {
+                RichText::new(crate::localization::text(section.title)).strong().color(t.meter_yellow)
+            } else {
+                RichText::new(crate::localization::text(section.title)).strong()
+            };
+            ui.label(title);
+        });
+        ui.add_space(3.0);
+        add_contents(ui);
+    });
+    if highlight && over {
         ui.painter().rect_stroke(shown.response.rect, 3.0, Stroke::new(1.5, t.meter_yellow), egui::StrokeKind::Inside);
     }
 }

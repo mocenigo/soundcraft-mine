@@ -324,8 +324,10 @@ pub fn menu_bar(app: &mut SoundApp, ui: &mut egui::Ui) {
                         }
                         let mac = ui.ctx().os().is_mac();
                         let key = shortcut_on("setup.preferences", mac).unwrap_or("");
-                        let preferences = egui::Button::new(crate::localization::text("Preferences..."))
-                            .shortcut_text(crate::shortcuts::display_shortcut(key, mac));
+                        let mut preferences = egui::Button::new(crate::localization::text("Preferences..."));
+                        if !key.is_empty() {
+                            preferences = preferences.shortcut_text(crate::shortcuts::display_shortcut(key, mac));
+                        }
                         if ui.add_enabled(preferences_enabled, preferences).clicked() {
                             let _ = app.run("setup.preferences", json!({"value": true}));
                         }
@@ -506,14 +508,11 @@ pub fn item_state(app: &SoundApp, path: &str, id: Option<&str>) -> (bool, bool) 
     (enabled, checked_state(app, path, id))
 }
 
-/// Preferences cannot replace audio resources while transport is active, and opens over no other modal dialog (nor
-/// another Preferences, nor Recover Unsaved Work, which `app.leftovers` holds): the menu bar's ⌘, reaches it past the
-/// dialog's window.
+/// Preferences cannot replace audio resources while transport is active. On macOS it also opens over no other modal
+/// dialog (nor Recover Unsaved Work, which `app.leftovers` holds): the menu bar's ⌘, reaches it past the dialog's window.
 fn preferences_menu_enabled(app: &SoundApp) -> bool {
     !app.ui.show_preferences
-        && app.dialogs.open.is_none()
-        && app.framework_dialogs.is_empty()
-        && app.leftovers.is_empty()
+        && (!cfg!(target_os = "macos") || (app.dialogs.open.is_none() && app.framework_dialogs.is_empty() && app.leftovers.is_empty()))
         && !app.is_playing()
         && !app.engine.transport.recording
 }
@@ -655,11 +654,12 @@ const MENU_WINDOWS: &[(&str, &str)] = &[
 ];
 
 /// The shortcut of an engine or window command.
-/// The shortcut a menu shows for `id` on this platform: on macOS ⌘, is Preferences, not Identify Sync Point.
+/// The shortcut a menu shows for `id` on this platform: in the macOS app ⌘, is Preferences, not Identify Sync Point
+/// (the web build keeps Identify Sync Point in a Mac browser too).
 pub fn shortcut_on(id: &str, mac: bool) -> Option<&'static str> {
     match id {
-        "setup.preferences" if mac => Some("Cmd+,"),
-        "clip.identify_sync_point" if mac => None,
+        "setup.preferences" if mac && cfg!(target_os = "macos") => Some("Cmd+,"),
+        "clip.identify_sync_point" if mac && cfg!(target_os = "macos") => None,
         _ => shortcut_for(id),
     }
 }
