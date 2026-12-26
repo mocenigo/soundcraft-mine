@@ -148,9 +148,9 @@ pub fn fixed_keys(id: &str) -> String {
     }
     if let Some(window) = crate::menus::window_command_of(id) {
         return crate::localized_format!(
-            "{command} only stands for the window of {window}: give the keys to that command.",
+            "{command} opens a window: give the keys to `{window}`, which opens it.",
             command = label_of(id),
-            window = label_of(window)
+            window = window
         );
     }
     if needs_value(id) {
@@ -261,12 +261,16 @@ impl Rebinds {
     /// from then on, until it is given some or reset. Setting a command's default clears its change. Fails for an
     /// unknown command or a string that is no chord.
     pub fn set(&mut self, id: &str, chord: Option<&str>) -> Result<(), String> {
+        self.set_on(id, chord, cfg!(target_os = "macos"))
+    }
+
+    fn set_on(&mut self, id: &str, chord: Option<&str>, mac: bool) -> Result<(), String> {
         let id = known(id).ok_or_else(|| format!("no command `{id}`"))?;
         if !takes_keys(id) {
             return Err(fixed_keys(id));
         }
         let Some(chord) = chord else {
-            if default_of(id).is_some() {
+            if default_of(id).is_some() || mac && id == "setup.preferences" {
                 self.0.insert(id.to_owned(), Vec::new());
             } else {
                 self.0.remove(id);
@@ -328,8 +332,8 @@ impl Rebinds {
             if !(shared && default(other)) {
                 chords.retain(|c| !same_chord(c, chord));
             }
-            // A command left with nothing by that and with no default has no change to keep.
-            !chords.is_empty() || default_of(other).is_some()
+            // An empty override still matters for a Mac's Preferences shortcut, including on a round trip through another OS.
+            !chords.is_empty() || default_of(other).is_some() || other == "setup.preferences"
         });
     }
 
@@ -587,6 +591,7 @@ pub fn label_of(id: &str) -> String {
 pub fn command(app: &mut crate::SoundApp, p: &serde_json::Value) -> Result<serde_json::Value, String> {
     use crate::panels::keyboard_shortcuts::change;
     use serde_json::{Value, json};
+    let mac = on_mac(app);
     // Without a command `reset` is for them all, so one that cannot be read is refused, not left out.
     let id = match p.get("command") {
         None => None,
@@ -605,11 +610,11 @@ pub fn command(app: &mut crate::SoundApp, p: &serde_json::Value) -> Result<serde
         }
         let replaced = change(app, |r| r.reset(id));
         let Some(id) = id else { return Ok(json!({"reset": "all"})) };
-        return Ok(state(&app.ui.shortcuts, id, replaced));
+        return Ok(state(&app.ui.shortcuts, id, replaced, mac));
     }
     let id = id.ok_or("`command` required: a command id, as engine.commands lists them")?;
     let id = known(id).ok_or_else(|| format!("no command `{id}`"))?;
-    let Some(want) = p.get("shortcut") else { return Ok(state(&app.ui.shortcuts, id, None)) };
+    let Some(want) = p.get("shortcut") else { return Ok(state(&app.ui.shortcuts, id, None, mac)) };
     let chord = match want {
         Value::Null => None,
         Value::String(s) => Some(s.as_str()),
@@ -618,17 +623,17 @@ pub fn command(app: &mut crate::SoundApp, p: &serde_json::Value) -> Result<serde
     if !takes_keys(id) {
         return Err(fixed_keys(id));
     }
-    let chord = chord.map(|c| chord_here(id, c, on_mac(app))).transpose()?;
+    let chord = chord.map(|c| chord_here(id, c, mac)).transpose()?;
     let chord = chord.as_deref();
     let replaced = change(app, |r| {
         let holder = chord.and_then(|c| r.holder_of(c, id));
-        r.set(id, chord).map(|()| holder)
+        r.set_on(id, chord, mac).map(|()| holder)
     })?;
-    Ok(state(&app.ui.shortcuts, id, replaced))
+    Ok(state(&app.ui.shortcuts, id, replaced, mac))
 }
 
-fn state(r: &Rebinds, id: &str, replaced: Option<&str>) -> serde_json::Value {
-    serde_json::json!({"command": id, "shortcut": r.shortcut_of(id), "default": default_of(id), "changed": r.is_changed(id), "replaced": replaced})
+fn state(r: &Rebinds, id: &str, replaced: Option<&str>, mac: bool) -> serde_json::Value {
+    serde_json::json!({"command": id, "shortcut": r.shortcut_on(id, mac), "default": Rebinds::default().shortcut_on(id, mac), "changed": r.is_changed(id), "replaced": replaced})
 }
 
 #[cfg(test)]
@@ -880,6 +885,7 @@ mod tests {
             ("event.midi_ops_window", "window.midi_ops"),
             ("event.midi_rtp", "window.rtp"),
             ("event.beat_detective", "window.beat_detective"),
+            ("engine.history", "window.undo_history"),
         ];
         for (id, window) in twins {
             assert_eq!(crate::menus::window_command_of(id), Some(window), "{id}");
@@ -893,9 +899,13 @@ mod tests {
             assert!(fixed_keys(id).contains("available yet"), "{id}");
         }
         assert_eq!(r, Rebinds::default());
-        // No command the dialog offers is the twin of a menu item that opens a window.
-        for (id, ..) in commands().filter(|c| takes_keys(c.0)) {
-            assert_eq!(crate::menus::window_command_of(id), None, "{id}");
+        // Any other command that takes keys is the one its menu item runs.
+        let items = crate::menus::ui_aliases();
+        for command in soundcraft_engine::command_specs().iter().filter(|c| takes_keys(c.id) && !c.menu.is_empty()) {
+            let item = [command.menu, &[command.label]].concat().join(" > ");
+            let runs = crate::menus::command_for_path(&item, &items);
+            // Its own keys import from a session; the menu item of that name imports an AAF.
+            assert!(runs.as_deref() == Some(command.id) || command.id == "file.import_session_data", "{item} runs {runs:?}, not {}", command.id);
         }
     }
 
@@ -958,6 +968,24 @@ mod tests {
         assert!(ctrl.check(true).is_ok());
         let mut default = Rebinds(BTreeMap::from([("track.height_up".to_owned(), vec![up.to_owned()])]));
         assert!(default.check(false).is_ok(), "the default a command has with Ctrl can be given back");
+    }
+
+    #[test]
+    fn clearing_preferences_by_command_keeps_the_mac_shortcut_clear() {
+        let ctx = egui::Context::default();
+        ctx.set_os(egui::os::OperatingSystem::Mac);
+        let mut app = crate::SoundApp::new(soundcraft_engine::Engine::default(), None, crate::Services::default());
+        app.docking_context = Some(ctx);
+        let id = "setup.preferences";
+        let result = command(&mut app, &serde_json::json!({"command": id, "shortcut": null})).unwrap();
+        assert_eq!(result["changed"], true);
+        assert_eq!(app.ui.shortcuts.shortcut_on(id, true), None);
+        command(&mut app, &serde_json::json!({"command": "session.save", "shortcut": "Cmd+Alt+F9"})).unwrap();
+        assert_eq!(app.ui.shortcuts.shortcut_on(id, true), None);
+        assert!(app.ui.shortcuts.shortcut_on("clip.identify_sync_point", true).is_some());
+        let reset = command(&mut app, &serde_json::json!({"command": id, "reset": true})).unwrap();
+        assert_eq!(reset["shortcut"], MAC_PREFERENCES);
+        assert_eq!(reset["default"], MAC_PREFERENCES);
     }
 
     #[test]

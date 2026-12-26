@@ -516,6 +516,60 @@ mod native {
     }
 
     #[test]
+    fn in_front_of_the_edit_window_tools_relay_held_function_keys_for_one_pass() {
+        let (ctx, mut app) = desktop();
+        app.run("window.automation", json!({"value": true})).unwrap();
+        frames(&ctx, &mut app, Vec::new());
+        assert_ne!(FRONT.get(), ViewportId::ROOT);
+        for (held, tapped) in [(Key::F6, Key::F7), (Key::F4, Key::F1)] {
+            frames(&ctx, &mut app, key_down(held, Modifiers::NONE));
+            frames(&ctx, &mut app, key_tap(tapped, Modifiers::NONE));
+            if held == Key::F6 {
+                assert_eq!(app.engine.session().edit.tool.id(), "smart");
+            } else {
+                assert!(app.engine.session().edit.flag(soundcraft_engine::edit::SNAP_TO_GRID));
+            }
+            assert!(!ctx.input_for(ViewportId::ROOT, |i| i.key_down(held)));
+            frames(&ctx, &mut app, vec![key_tap(held, Modifiers::NONE).pop().unwrap()]);
+        }
+        frames(&ctx, &mut app, key_tap(Key::F7, Modifiers::NONE));
+        assert_eq!(app.engine.session().edit.tool.id(), "selector");
+    }
+
+    #[test]
+    fn save_changes_stays_in_the_edit_window_on_a_native_host() {
+        let (ctx, mut app) = desktop();
+        app.dialogs.open = Some(Dialog::SaveChanges { then: ("session.close".into(), json!({})) });
+        frames(&ctx, &mut app, Vec::new());
+        assert!(matches!(app.dialogs.open, Some(Dialog::SaveChanges { .. })));
+        assert_eq!(FRONT.get(), ViewportId::ROOT);
+        assert!(OPEN.with_borrow(|ids| ids.iter().all(|id| *id == ViewportId::ROOT)));
+        frames(&ctx, &mut app, key_tap(Key::Escape, Modifiers::NONE));
+        assert!(app.dialogs.open.is_none());
+    }
+
+    #[test]
+    fn native_recovery_keeps_bounce_out_until_escape() {
+        let (ctx, _) = desktop();
+        let mut app = SoundApp::new(soundcraft_engine::Engine::default(), None, Services::default());
+        let enabled = |app: &SoundApp| menus::item_state(app, "File > Bounce Mix...", Some("file.bounce_mix")).0;
+        assert!(enabled(&app));
+        app.leftovers.push(soundcraft_engine::autosave::Leftover {
+            dir: std::env::temp_dir().join("soundcraft-test-not-a-session"),
+            name: "Song".into(),
+            origin: None,
+            saved: std::time::SystemTime::now(),
+            recording: false,
+        });
+        frames(&ctx, &mut app, vec![]);
+        assert_ne!(FRONT.get(), ViewportId::ROOT);
+        assert!(!enabled(&app));
+        frames(&ctx, &mut app, key_tap(Key::Escape, Modifiers::NONE));
+        assert!(app.leftovers.is_empty());
+        assert!(enabled(&app));
+    }
+
+    #[test]
     fn in_front_of_the_edit_window_a_dialogs_field_takes_a_paste() {
         let (ctx, mut app) = desktop();
         app.run("setup.preferences", json!({"value": true})).unwrap();

@@ -165,9 +165,10 @@ pub(crate) fn command_overrides(changed: &crate::keymap::Rebinds, mac: bool) -> 
         }
         let mut overrides = app_overrides();
         if !changed.0.is_empty() {
-            for (id, _, _, default) in crate::keymap::commands() {
-                let now = changed.shortcut_of(id);
-                if now.as_deref() != default {
+            let defaults = crate::keymap::Rebinds::default();
+            for (id, _, _, _) in crate::keymap::commands() {
+                let now = changed.shortcut_on(id, mac);
+                if now != defaults.shortcut_on(id, mac) {
                     let text = now.map(|s| crate::shortcuts::shortcut_label(&s, mac)).filter(|s| craft_keymap::Binding::parse(s).is_ok());
                     overrides.insert(id, text.into_iter().collect());
                 }
@@ -343,6 +344,21 @@ fn window_cancel_pending(ctx: &egui::Context) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clearing_preferences_restores_the_runtime_shortcut_for_identify_sync_point() {
+        let mut changed = crate::keymap::Rebinds::default();
+        let mut dialog = changed.shared(true);
+        assert!(dialog.clear(&"setup.preferences".into()));
+        changed.follow(&dialog);
+        let mac = command_overrides(&changed, true);
+        assert_eq!(mac.get("setup.preferences"), Some(&[][..]));
+        let comma = crate::keymap::default_of("clip.identify_sync_point").unwrap();
+        assert_eq!(mac.get("clip.identify_sync_point"), Some(&[crate::shortcuts::shortcut_label(comma, true)][..]));
+        let pc = command_overrides(&changed, false);
+        assert_eq!(pc.get("setup.preferences"), None);
+        assert_eq!(pc.get("clip.identify_sync_point"), None);
+    }
 
     /// The runtime is told of a changed shortcut by the command's id, next to the keys the app itself takes from
     /// the runtime's commands: one set, so neither undoes the other.

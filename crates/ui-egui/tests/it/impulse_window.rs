@@ -1,6 +1,7 @@
 //! The IR Reverb's plugin window: Load Impulse Response… picks an audio file and the
 //! reverb plays it, the window names what is loaded, and Clear takes it away, each one undo step.
-//! An audio file dropped on the window loads the same way.
+//! An audio file dropped on the window loads the same way. Previous and Next go through a folder of
+//! responses that is chosen once.
 
 use craft_audio::{AudioBuffer, BitDepth, EncodeOptions};
 use egui::{DroppedFile, Event, Key, Modifiers, vec2};
@@ -29,7 +30,11 @@ fn harness(picked: Option<PathBuf>) -> (Harness<'static, SoundApp>, TrackId) {
         let pick: Box<dyn Fn(&str, &[&str]) -> Option<PathBuf>> = Box::new(move |purpose, _| (purpose == "mix.impulse_load").then(|| p.clone()));
         pick
     });
-    let mut app = SoundApp::new(soundcraft_engine::demo::demo_engine(), None, Services { pick_open, ..Services::default() });
+    harness_with(Services { pick_open, ..Services::default() })
+}
+
+fn harness_with(services: Services) -> (Harness<'static, SoundApp>, TrackId) {
+    let mut app = SoundApp::new(soundcraft_engine::demo::demo_engine(), None, services);
     let kick = app.engine.session().track_by_name("Kick").unwrap().id;
     app.run("mix.insert", json!({"track": kick.0, "slot": 0, "plugin": "ir_reverb"})).unwrap();
     app.ui.plugin_windows.push((kick, 0));
@@ -202,5 +207,68 @@ fn a_dialog_that_answers_later_loads_into_the_window_that_asked_only() {
     ask(&mut h).send(vec![path]).unwrap();
     h.run_steps(3);
     assert_eq!(loaded(&h, kick).as_deref(), Some("stone hall"));
+
+    h.state_mut().services.pick_folder = Some(Box::new(|_| None));
+    h.run_steps(3);
+    h.get_by_label("Response Folder…").click();
+    h.run_steps(3);
+    let late_folder = shown.borrow_mut().pop().expect("the folder opens through the sheet service");
+    h.get_by_label("Response Folder…").focus();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::NONE, Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_label("Response Folder…").is_none());
+    h.state_mut().ui.plugin_windows.push((kick, 0));
+    h.run_steps(3);
+    late_folder.send(vec![dir.clone()]).unwrap();
+    h.run_steps(3);
+    assert!(h.state().ui.impulse_folder.is_empty(), "the previous window's folder must be discarded");
+    h.get_by_label("Response Folder…").click();
+    h.run_steps(3);
+    shown.borrow_mut().pop().unwrap().send(vec![dir.clone()]).unwrap();
+    h.run_steps(3);
+    assert_eq!(Path::new(&h.state().ui.impulse_folder), dir);
+    assert_eq!(loaded(&h, kick).as_deref(), Some("stone hall"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn next_and_previous_load_the_neighbour() {
+    let dir = std::env::temp_dir().join(format!("sc-impulse-window-folder-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Halls")).unwrap();
+    for file in ["cellar.wav", "Halls/large.wav", "Halls/small.wav"] {
+        response(&dir.join(file));
+    }
+    let picked = dir.clone();
+    let (mut h, kick) = harness_with(Services { pick_folder: Some(Box::new(move |_| Some(picked.clone()))), ..Services::default() });
+    let press = |h: &mut Harness<'_, SoundApp>, button: &str| {
+        let had = loaded(h, kick);
+        h.get_by_label(button).click();
+        for _ in 0..3 {
+            h.step();
+            // The line is read out as it changes, so it must be right in every frame.
+            let none = h.query_by_label("No impulse response: the track passes unchanged").is_some();
+            assert!(!none || had.is_none(), "{button} after {had:?}");
+        }
+        loaded(h, kick)
+    };
+    assert!(h.get_by_label("Next Response").accesskit_node().is_disabled(), "no folder to go through yet");
+    assert_eq!(press(&mut h, "Response Folder…"), None, "choosing the folder loads nothing");
+    assert_eq!(press(&mut h, "Next Response").as_deref(), Some("cellar"));
+    assert_eq!(press(&mut h, "Next Response").as_deref(), Some("Halls/large"));
+    let _ = h.get_by_label("Halls/large · 0.50 s · stereo · 48.0 kHz · 2 of 3");
+    assert_eq!(press(&mut h, "Next Response").as_deref(), Some("Halls/small"));
+    assert_eq!(press(&mut h, "Next Response").as_deref(), Some("Halls/small"));
+    assert_eq!(h.state().ui.status, "This is the last impulse response in the folder");
+    assert_eq!(press(&mut h, "Previous Response").as_deref(), Some("Halls/large"));
+    // Going through the folder was one undo step.
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert_eq!(loaded(&h, kick), None);
+    // The folder is this computer's, not part of a window layout.
+    let layout = serde_json::to_value(soundcraft_ui_egui::UiState::default()).unwrap();
+    let folder = h.state().ui.impulse_folder.clone();
+    soundcraft_ui_egui::panels::windows::recall_configuration(h.state_mut(), &layout).unwrap();
+    assert_eq!((h.state().ui.impulse_folder.as_str(), Path::new(&folder)), (folder.as_str(), dir.as_path()));
     let _ = std::fs::remove_dir_all(dir);
 }

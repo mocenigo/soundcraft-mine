@@ -463,6 +463,9 @@ mod tests {
         assert!(app.opening.busy());
         assert!(app.engine.session().tracks.is_empty());
         assert_eq!(app.opening.inspect()["phase"], "session");
+        assert!(!crate::menus::item_state(&app, "Setup > Preferences...", Some("setup.preferences")).0);
+        assert!(app.run("setup.preferences", json!({"value": true})).is_err());
+        assert!(!app.ui.show_preferences);
         // An agent's edit would be lost with the session it goes to; its other commands run.
         app.remote_request = true;
         assert!(app.run("track.new", json!({})).unwrap_err().contains("being opened"));
@@ -475,6 +478,8 @@ mod tests {
         assert!(app.run("session.save", json!({"path": saved.song(), "replace": true})).is_err());
         app.remote_request = false;
         assert!(app.run("session.new", json!({})).is_err(), "another session replaced the one being opened");
+        let recover = app.run("session.recovery.open", json!({"dir": "/nowhere"})).unwrap_err();
+        assert!(recover.contains("being opened"), "recovered work took its place: {recover}");
         tx.send(saved.read()).unwrap();
         step(&mut app);
         assert!(!app.opening.busy());
