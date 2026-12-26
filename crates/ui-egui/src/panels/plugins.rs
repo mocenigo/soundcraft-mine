@@ -218,6 +218,7 @@ pub(super) fn plugin_windows(app: &mut SoundApp, ctx: &egui::Context) {
             } else {
                 // The reverb this slot had is gone: its Load Impulse Response answer is for no plugin
                 app.services.discard(&super::impulse_window::pick_tag(tid, slot));
+                app.services.discard(&super::impulse_window::folder_tag(tid, slot));
             }
             match info.view() {
                 // CleanQ's own editor, alone: its top bar, graph and band cards reach every
@@ -353,6 +354,7 @@ pub(super) fn plugin_windows(app: &mut SoundApp, ctx: &egui::Context) {
             app.services.discard(&format!("sample{}", tid.0));
             app.services.discard(&preset_tag(tid, slot));
             app.services.discard(&super::impulse_window::pick_tag(tid, slot));
+            app.services.discard(&super::impulse_window::folder_tag(tid, slot));
         }
     }
     if !gone.is_empty() {

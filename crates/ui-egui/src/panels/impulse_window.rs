@@ -41,6 +41,10 @@ pub fn pick_tag(tid: TrackId, slot: usize) -> String {
     format!("impulse{}.{slot}", tid.0)
 }
 
+pub(super) fn folder_tag(tid: TrackId, slot: usize) -> String {
+    format!("impulse-folder{}.{slot}", tid.0)
+}
+
 /// The response line and its buttons, shown above the reverb's parameters.
 pub fn impulse_strip(app: &mut SoundApp, ui: &mut Ui, tid: TrackId, slot: usize, ins: &Insert) {
     ui.horizontal(|ui| {
@@ -89,10 +93,11 @@ fn folder_rows(app: &mut SoundApp, ui: &mut Ui, tid: TrackId, slot: usize) {
         return;
     }
     ui.horizontal(|ui| {
-        if let Some(pick) = &app.services.pick_folder
-            && ui.button(crate::localization::text("Response Folder…")).clicked()
-            && let Some(folder) = pick(Path::new(&app.ui.impulse_folder))
-        {
+        let tag = folder_tag(tid, slot);
+        if app.services.pick_folder.is_some() && ui.button(crate::localization::text("Response Folder…")).clicked() {
+            app.services.ask(&tag, crate::services::Pick::Folder(app.ui.impulse_folder.clone().into()));
+        }
+        if let Some(folder) = app.services.take(&tag) {
             match crate::dialogs::unicode(&folder) {
                 Ok(folder) => app.ui.impulse_folder = folder.to_string(),
                 Err(e) => app.ui.status = crate::localization::error_text(&e.to_string()),

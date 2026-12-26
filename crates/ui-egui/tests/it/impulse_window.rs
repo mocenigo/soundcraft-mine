@@ -207,6 +207,28 @@ fn a_dialog_that_answers_later_loads_into_the_window_that_asked_only() {
     ask(&mut h).send(vec![path]).unwrap();
     h.run_steps(3);
     assert_eq!(loaded(&h, kick).as_deref(), Some("stone hall"));
+
+    h.state_mut().services.pick_folder = Some(Box::new(|_| None));
+    h.run_steps(3);
+    h.get_by_label("Response Folder…").click();
+    h.run_steps(3);
+    let late_folder = shown.borrow_mut().pop().expect("the folder opens through the sheet service");
+    h.get_by_label("Response Folder…").focus();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::NONE, Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_label("Response Folder…").is_none());
+    h.state_mut().ui.plugin_windows.push((kick, 0));
+    h.run_steps(3);
+    late_folder.send(vec![dir.clone()]).unwrap();
+    h.run_steps(3);
+    assert!(h.state().ui.impulse_folder.is_empty(), "the previous window's folder must be discarded");
+    h.get_by_label("Response Folder…").click();
+    h.run_steps(3);
+    shown.borrow_mut().pop().unwrap().send(vec![dir.clone()]).unwrap();
+    h.run_steps(3);
+    assert_eq!(Path::new(&h.state().ui.impulse_folder), dir);
+    assert_eq!(loaded(&h, kick).as_deref(), Some("stone hall"));
     let _ = std::fs::remove_dir_all(dir);
 }
 
