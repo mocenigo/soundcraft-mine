@@ -537,6 +537,18 @@ mod native {
     }
 
     #[test]
+    fn save_changes_stays_in_the_edit_window_on_a_native_host() {
+        let (ctx, mut app) = desktop();
+        app.dialogs.open = Some(Dialog::SaveChanges { then: ("session.close".into(), json!({})) });
+        frames(&ctx, &mut app, Vec::new());
+        assert!(matches!(app.dialogs.open, Some(Dialog::SaveChanges { .. })));
+        assert_eq!(FRONT.get(), ViewportId::ROOT);
+        assert!(OPEN.with_borrow(|ids| ids.iter().all(|id| *id == ViewportId::ROOT)));
+        frames(&ctx, &mut app, key_tap(Key::Escape, Modifiers::NONE));
+        assert!(app.dialogs.open.is_none());
+    }
+
+    #[test]
     fn in_front_of_the_edit_window_a_dialogs_field_takes_a_paste() {
         let (ctx, mut app) = desktop();
         app.run("setup.preferences", json!({"value": true})).unwrap();

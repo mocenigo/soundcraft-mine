@@ -1772,7 +1772,7 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
         }
     };
     // Hosted forms handle their own keys. Strip Silence keeps its layer for deciding which Enter can remove audio.
-    app.dialogs.floating_layer = if shared || floating || !crate::os_dialog::native(ctx) {
+    app.dialogs.floating_layer = if shared || floating || confirmed || !crate::os_dialog::native(ctx) {
         let shown = window.hidden_when(shared, &mut hidden).show(ctx, body);
         hold_focus(ctx, &d, shown.as_ref().map(|r| &r.response));
         shown.filter(|_| floating).map(|r| r.response.layer_id)
