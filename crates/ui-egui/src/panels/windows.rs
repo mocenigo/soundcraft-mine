@@ -82,14 +82,20 @@ fn audio_health(app: &mut SoundApp, ctx: &egui::Context) {
 }
 
 /// A tool window: an OS window of its own where dialogs are (`os_dialog`), modeless, otherwise an egui window.
-pub(super) fn win(ctx: &egui::Context, open: &mut bool, title: &str, size: egui::Vec2, body: impl FnMut(&mut egui::Ui)) {
+/// Returns whether a text field in the front window is still being edited.
+pub(super) fn win(ctx: &egui::Context, open: &mut bool, title: &str, size: egui::Vec2, mut body: impl FnMut(&mut egui::Ui)) -> bool {
     if !*open {
-        return;
+        return false;
     }
     // The title is translated for display, but the id keeps the English source so a language
     // switch does not move or resize the window.
     let window = egui::Window::new(crate::localization::text(title)).id(egui::Id::unique(title)).default_size(size);
-    crate::os_dialog::tool(ctx, window, open, title, crate::os_dialog::Size::Free(size, egui::Vec2::ZERO), body);
+    let mut editing = false;
+    crate::os_dialog::tool(ctx, window, open, title, crate::os_dialog::Size::Free(size, egui::Vec2::ZERO), |ui| {
+        body(ui);
+        editing = ui.input(|i| i.focused && i.viewport().visible() != Some(false)) && ui.ctx().text_edit_focused();
+    });
+    *open && editing
 }
 
 fn automation(app: &mut SoundApp, ctx: &egui::Context) {
@@ -245,7 +251,7 @@ fn task_manager(app: &mut SoundApp, ctx: &egui::Context) {
 
 fn metadata(app: &mut SoundApp, ctx: &egui::Context) {
     let mut open = app.ui.show_metadata;
-    win(ctx, &mut open, "Metadata Inspector", vec2(380.0, 260.0), |ui| {
+    let editing = win(ctx, &mut open, "Metadata Inspector", vec2(380.0, 260.0), |ui| {
         let s = app.engine.session();
         ui.label(egui::RichText::new(&s.name).strong());
         egui::Grid::new("meta").num_columns(2).striped(true).show(ui, |ui| {
@@ -271,6 +277,7 @@ fn metadata(app: &mut SoundApp, ctx: &egui::Context) {
             let _ = app.engine.execute_merged("session.comments", &json!({"comments": c}), "session_comments");
         }
     });
+    app.wants_keyboard |= editing;
     app.ui.show_metadata = open;
 }
 
@@ -281,7 +288,7 @@ pub(crate) const EVENT_LIST: &str = "MIDI Event List";
 /// deleted.
 fn event_list(app: &mut SoundApp, ctx: &egui::Context) {
     let mut open = app.ui.show_event_list;
-    win(ctx, &mut open, EVENT_LIST, vec2(420.0, 360.0), |ui| {
+    let editing = win(ctx, &mut open, EVENT_LIST, vec2(420.0, 360.0), |ui| {
         let Some(cid) = crate::midi_editor::target_clip(app) else {
             ui.label(crate::localization::text("Select a MIDI clip."));
             return;
@@ -322,6 +329,7 @@ fn event_list(app: &mut SoundApp, ctx: &egui::Context) {
             });
         });
     });
+    app.wants_keyboard |= editing;
     app.ui.show_event_list = open;
 }
 
@@ -1495,8 +1503,7 @@ pub fn shortcuts_window(app: &mut SoundApp, ctx: &egui::Context) {
 /// Clip Effects: per-clip EQ, dynamics and gain (stored as `clip_fx.<clip>.*` values).
 pub fn clip_effects(app: &mut SoundApp, ctx: &egui::Context) {
     let mut open = app.ui.show_clip_effects;
-    let mut editing = false;
-    win(ctx, &mut open, "Clip Effects", vec2(560.0, 420.0), |ui| {
+    let editing = win(ctx, &mut open, "Clip Effects", vec2(560.0, 420.0), |ui| {
         let drag_ended = ui.ctx().viewport_id() != egui::ViewportId::ROOT && app.end_step_at_new_gesture(ui.ctx());
         let clip = app.engine.session().edit.selected_clips.first().copied().or_else(|| {
             let s = app.engine.session();
@@ -1581,9 +1588,8 @@ pub fn clip_effects(app: &mut SoundApp, ctx: &egui::Context) {
         if drag_ended {
             app.end_idle_merge();
         }
-        editing = ui.input(|i| i.focused && i.viewport().visible() != Some(false)) && ui.ctx().text_edit_focused();
     });
-    app.wants_keyboard |= open && editing;
+    app.wants_keyboard |= editing;
     app.ui.show_clip_effects = open;
 }
 

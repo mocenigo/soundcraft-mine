@@ -33,7 +33,7 @@ fn frame(ctx: &Context, app: &mut SoundApp, title: &str, events: Vec<Event>) {
                 let rect = Rect::from_min_max(pos2(b.x0 as f32, b.y0 as f32), pos2(b.x1 as f32, b.y1 as f32));
                 match node.role() {
                     Role::Slider if rect.top() > SLIDER.get().top() || !SLIDER.get().is_positive() => SLIDER.set(rect),
-                    Role::SpinButton if rect.top() > VALUE.get().top() || !VALUE.get().is_positive() => VALUE.set(rect),
+                    Role::SpinButton | Role::MultilineTextInput if rect.top() > VALUE.get().top() || !VALUE.get().is_positive() => VALUE.set(rect),
                     _ => {}
                 }
             }
@@ -56,7 +56,6 @@ fn prepare(app: &mut SoundApp, title: &str) -> Context {
     for _ in 0..5 {
         frame(&ctx, app, title, vec![]);
     }
-    assert!(SLIDER.get().is_positive());
     ctx
 }
 
@@ -69,6 +68,7 @@ fn appearance_applies_scale_after_release_or_focus_loss() {
     let mut app = SoundApp::new(soundcraft_engine::Engine::default(), None, Services::default());
     app.extra.show_ui_customization = true;
     let ctx = prepare(&mut app, "Appearance");
+    assert!(SLIDER.get().is_positive());
     let draw = |app: &mut SoundApp, events| frame(&ctx, app, "Appearance", events);
     let rail = SLIDER.get();
     let at = rail.center();
@@ -111,6 +111,7 @@ fn clip_effects() -> Result<(SoundApp, Context, String), String> {
     app.engine.end_merge();
     app.ui.show_clip_effects = true;
     let ctx = prepare(&mut app, "Clip Effects");
+    assert!(SLIDER.get().is_positive());
     Ok((app, ctx, format!("clip_fx.{}.gain", clip.0)))
 }
 
@@ -217,4 +218,56 @@ fn control_on_a_native_host_keeps_preferences_in_the_main_window() {
     .textures_delta
     .clear();
     assert!(!app.ui.show_preferences);
+}
+
+fn edit_across_idle_frames(app: &mut SoundApp, title: &str, first: &str, second: &str) {
+    let ctx = prepare(app, title);
+    assert!(VALUE.get().is_positive());
+    let at = VALUE.get().center();
+    let mut draw = |events| frame(&ctx, app, title, events);
+    draw(vec![Event::PointerMoved(at)]);
+    draw(vec![press(at, true)]);
+    draw(vec![press(at, false)]);
+    draw(vec![]);
+    draw(vec![key(Key::A, Modifiers::COMMAND), Event::Text(first.into())]);
+    draw(vec![]);
+    draw(vec![]);
+    draw(vec![Event::Text(second.into())]);
+    draw(vec![]);
+    draw(vec![key(Key::W, Modifiers::COMMAND)]);
+    draw(vec![]);
+    assert!(app.engine.merge_key().is_none(), "closing {title} ends its edit");
+}
+
+#[test]
+fn metadata_comments_across_an_idle_frame_undo_in_one_step() {
+    let mut app = SoundApp::new(soundcraft_engine::Engine::default(), None, Services::default());
+    app.ui.show_metadata = true;
+    let before = app.engine.session().comments.clone();
+    edit_across_idle_frames(&mut app, "Metadata Inspector", "a", "b");
+    assert_eq!(app.engine.session().comments, "ab");
+    assert!(!app.ui.show_metadata);
+    app.engine.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(app.engine.session().comments, before);
+}
+
+#[test]
+fn event_velocity_across_an_idle_frame_undoes_in_one_step() {
+    let mut app = SoundApp::new(soundcraft_engine::Engine::default(), None, Services::default());
+    app.run("track.new", json!({"kind": "midi", "name": "Keys"})).unwrap();
+    let clip = app.run("midi.new_clip", json!({"track": "Keys", "start": 0, "end": 96_000})).unwrap()["clip"].clone();
+    app.run("midi.note_add", json!({"clip": clip, "pitch": 60, "start_ticks": 0, "velocity": 100})).unwrap();
+    app.run("edit.select", json!({"clips": [clip]})).unwrap();
+    app.run("window.event_list", json!({})).unwrap();
+    let velocity = |app: &SoundApp| {
+        let soundcraft_model::ClipContent::Midi { sequence } = &app.engine.session().track_by_name("Keys").unwrap().clips()[0].content else {
+            panic!("a MIDI clip")
+        };
+        sequence.notes[0].velocity
+    };
+    edit_across_idle_frames(&mut app, "MIDI Event List", "6", "4");
+    assert_eq!(velocity(&app), 64);
+    assert!(!app.ui.show_event_list);
+    app.engine.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(velocity(&app), 100);
 }
