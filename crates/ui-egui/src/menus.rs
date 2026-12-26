@@ -688,6 +688,7 @@ fn preferences_menu_enabled(app: &SoundApp) -> bool {
         && app.dialogs.open.is_none()
         && app.framework_dialogs.is_empty()
         && app.leftovers.is_empty()
+        && !app.opening.pending()
         && !app.is_playing()
         && !app.engine.transport.recording
 }
