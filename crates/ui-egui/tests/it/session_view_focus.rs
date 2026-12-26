@@ -516,6 +516,27 @@ mod native {
     }
 
     #[test]
+    fn in_front_of_the_edit_window_tools_relay_held_function_keys_for_one_pass() {
+        let (ctx, mut app) = desktop();
+        app.run("window.automation", json!({"value": true})).unwrap();
+        frames(&ctx, &mut app, Vec::new());
+        assert_ne!(FRONT.get(), ViewportId::ROOT);
+        for (held, tapped) in [(Key::F6, Key::F7), (Key::F4, Key::F1)] {
+            frames(&ctx, &mut app, key_down(held, Modifiers::NONE));
+            frames(&ctx, &mut app, key_tap(tapped, Modifiers::NONE));
+            if held == Key::F6 {
+                assert_eq!(app.engine.session().edit.tool.id(), "smart");
+            } else {
+                assert!(app.engine.session().edit.flag(soundcraft_engine::edit::SNAP_TO_GRID));
+            }
+            assert!(!ctx.input_for(ViewportId::ROOT, |i| i.key_down(held)));
+            frames(&ctx, &mut app, vec![key_tap(held, Modifiers::NONE).pop().unwrap()]);
+        }
+        frames(&ctx, &mut app, key_tap(Key::F7, Modifiers::NONE));
+        assert_eq!(app.engine.session().edit.tool.id(), "selector");
+    }
+
+    #[test]
     fn in_front_of_the_edit_window_a_dialogs_field_takes_a_paste() {
         let (ctx, mut app) = desktop();
         app.run("setup.preferences", json!({"value": true})).unwrap();

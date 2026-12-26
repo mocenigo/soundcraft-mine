@@ -272,6 +272,12 @@ pub(crate) fn tab_has_work(app: &SoundApp, shift: bool) -> bool {
     !dialog_open(app) && soundcraft_engine::cmd::tab_stop_ahead(app.engine.session(), shift)
 }
 
+#[derive(Clone, Default)]
+struct ToolKeys {
+    events: Vec<egui::Event>,
+    held: std::collections::HashSet<Key>,
+}
+
 fn keys_from_tool_windows_id() -> egui::Id {
     egui::Id::unique("soundcraft.shortcuts.keys_from_tool_windows")
 }
@@ -292,7 +298,12 @@ pub(crate) fn leave_keys_to_session(ctx: &egui::Context) {
     if keys.is_empty() {
         return;
     }
-    ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<egui::Event>>(keys_from_tool_windows_id()).extend(keys));
+    let held = ctx.input(|i| i.keys_down.clone());
+    ctx.data_mut(|d| {
+        let pending = d.get_temp_mut_or_default::<ToolKeys>(keys_from_tool_windows_id());
+        pending.events.extend(keys);
+        pending.held = held;
+    });
     ctx.request_repaint_of(egui::ViewportId::ROOT);
 }
 
@@ -300,15 +311,22 @@ pub(crate) fn leave_keys_to_session(ctx: &egui::Context) {
 /// join its own. Not while a text field has the keyboard here, whose window is behind: it would take a Backspace or an
 /// arrow for its own; another focused control gets none of the keys it acts on ([`passes_focus`]). Nor while a dialog
 /// holds the shortcuts back. Those keys are dropped.
-pub(crate) fn keys_from_tool_windows(app: &SoundApp, ctx: &egui::Context) {
-    let Some(mut keys) = ctx.data_mut(|d| d.remove_temp::<Vec<egui::Event>>(keys_from_tool_windows_id())) else { return };
+/// Returns the main window's own held keys to restore after shortcut dispatch.
+pub(crate) fn keys_from_tool_windows(app: &SoundApp, ctx: &egui::Context) -> Option<std::collections::HashSet<Key>> {
+    let mut keys = ctx.data_mut(|d| d.remove_temp::<ToolKeys>(keys_from_tool_windows_id()))?;
     if shortcuts_held(app) || text_has_keyboard(ctx) {
-        return;
+        return None;
     }
     if crate::framework::widget_has_keyboard(ctx) {
-        keys.retain(|event| matches!(event, egui::Event::Key { key, modifiers, .. } if passes_focus(*key, *modifiers)));
+        keys.events.retain(|event| matches!(event, egui::Event::Key { key, modifiers, .. } if passes_focus(*key, *modifiers)));
     }
-    ctx.input_mut(|i| i.events.extend(keys));
+    if keys.events.is_empty() {
+        return None;
+    }
+    ctx.input_mut(|i| {
+        i.events.extend(keys.events);
+        Some(std::mem::replace(&mut i.keys_down, keys.held))
+    })
 }
 
 /// Dispatch global keyboard shortcuts once no text field or dialog wants input, ignoring non-scripted auto-repeats
@@ -1640,7 +1658,7 @@ mod tests {
             pass(Vec::new());
             pass(Vec::new());
             pass(keys.iter().map(|(key, mods)| press(*key, *mods)).collect());
-            let left: Vec<egui::Event> = ctx.data_mut(|d| d.remove_temp(super::keys_from_tool_windows_id())).unwrap_or_default();
+            let left = ctx.data_mut(|d| d.remove_temp::<super::ToolKeys>(super::keys_from_tool_windows_id())).unwrap_or_default().events;
             left.iter().filter_map(|e| if let egui::Event::Key { key, .. } = e { Some(*key) } else { None }).collect::<Vec<_>>()
         };
         let none = Modifiers::NONE;
