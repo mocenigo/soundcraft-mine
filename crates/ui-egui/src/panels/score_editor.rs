@@ -40,15 +40,12 @@ pub fn show(app: &mut SoundApp, ctx: &egui::Context) {
     if !open {
         return;
     }
-    let window = egui::Window::new(crate::localization::text("Score Editor"))
-        .id(egui::Id::unique("Score Editor"))
-        .open(&mut open)
-        .default_size(vec2(900.0, 340.0));
-    if crate::os_dialog::show_as(
+    let window = egui::Window::new(crate::localization::text("Score Editor")).id(egui::Id::unique("Score Editor")).default_size(vec2(900.0, 340.0));
+    crate::os_dialog::tool_as(
         ctx,
         window,
+        &mut open,
         "Score Editor",
-        false,
         false,
         crate::os_dialog::Size::Free(vec2(900.0, 340.0), egui::Vec2::ZERO),
         |ui| {
@@ -166,9 +163,7 @@ pub fn show(app: &mut SoundApp, ctx: &egui::Context) {
                     .small(),
             );
         },
-    ) {
-        open = false;
-    }
+    );
     app.ui.show_score = open;
 }
 

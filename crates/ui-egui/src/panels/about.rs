@@ -9,32 +9,16 @@ pub(super) fn about(app: &mut SoundApp, ctx: &egui::Context) {
     let tab_id = egui::Id::unique("about_tab");
     let window = egui::Window::new(crate::localization::text("About SoundCraft"))
         .id(egui::Id::unique("About SoundCraft"))
-        .open(&mut open)
         .default_size(vec2(820.0, 420.0))
         .collapsible(false);
-    if crate::os_dialog::show(ctx, window, "About SoundCraft", false, crate::os_dialog::Size::Free(vec2(820.0, 420.0), egui::Vec2::ZERO), |ui| {
+    crate::os_dialog::tool(ctx, window, &mut open, "About SoundCraft", crate::os_dialog::Size::Free(vec2(820.0, 420.0), egui::Vec2::ZERO), |ui| {
         let mut tab = ui.data_mut(|d| d.get_temp::<u8>(tab_id)).unwrap_or(0);
-        // Folder tabs in a window of its own (macOS); elsewhere the in-window tabs as before.
-        if crate::os_dialog::native(ui.ctx()) {
-            let labels = ["About", "Contributors", "Models"].map(|l| egui::RichText::new(crate::localization::text(l)));
-            if let Some(i) = crate::preferences::folder_tabs(ui, "about_tabs", labels, usize::from(tab)) {
-                tab = i as u8;
-            }
-        } else {
-            ui.horizontal(|ui| {
-                for (i, l) in (0u8..).zip(["About", "Contributors", "Models"]) {
-                    if ui.selectable_label(tab == i, crate::localization::text(l)).clicked() {
-                        tab = i;
-                    }
-                }
-            });
+        let labels = ["About", "Contributors", "Models"].map(|l| egui::RichText::new(crate::localization::text(l)));
+        if let Some(i) = crate::preferences::folder_tabs(ui, "about_tabs", labels, usize::from(tab)) {
+            tab = i as u8;
         }
         ui.data_mut(|d| d.insert_temp(tab_id, tab));
-        if crate::os_dialog::native(ui.ctx()) {
-            ui.add_space(6.0);
-        } else {
-            ui.separator();
-        }
+        ui.add_space(6.0);
         match tab {
             1 => crate::credits::contributors_ui(ui),
             2 => crate::credits::models_ui(ui),
@@ -52,9 +36,7 @@ pub(super) fn about(app: &mut SoundApp, ctx: &egui::Context) {
                 ui.hyperlink_to(crate::localization::text("Join us on Discord"), "https://discord.gg/artcraft");
             }
         }
-    }) {
-        open = false;
-    }
+    });
     app.ui.show_about = open;
 }
 
@@ -63,18 +45,13 @@ pub(super) fn session_info(app: &mut SoundApp, ctx: &egui::Context) {
     if !open {
         return;
     }
-    let window = egui::Window::new(crate::localization::text("Session Info"))
-        .id(egui::Id::unique("Session Info"))
-        .open(&mut open)
-        .default_size(vec2(480.0, 360.0));
-    if crate::os_dialog::show(ctx, window, "Session Info", false, crate::os_dialog::Size::Free(vec2(480.0, 360.0), egui::Vec2::ZERO), |ui| {
+    let window = egui::Window::new(crate::localization::text("Session Info")).id(egui::Id::unique("Session Info")).default_size(vec2(480.0, 360.0));
+    crate::os_dialog::tool(ctx, window, &mut open, "Session Info", crate::os_dialog::Size::Free(vec2(480.0, 360.0), egui::Vec2::ZERO), |ui| {
         let text = soundcraft_engine::inspect::session_text(&app.engine);
-        // In a window of its own it fills the window, so the scroll bar sits at its right edge rather than after the text.
-        egui::ScrollArea::vertical().auto_shrink(!crate::os_dialog::native(ui.ctx())).show(ui, |ui| {
+        // Fills the window, so the scroll bar sits at its right edge rather than after the text.
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.label(egui::RichText::new(text).font(mono(11.0)));
         });
-    }) {
-        open = false;
-    }
+    });
     app.ui.show_session_info = open;
 }

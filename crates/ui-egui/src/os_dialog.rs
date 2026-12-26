@@ -146,9 +146,16 @@ pub(crate) fn show_as(
     let mut closed = false;
     ctx.show_viewport_immediate(viewport, builder, |ui, _class| {
         ui.set_style(ui.ctx().global_style());
+        // Each window has its own input: the clipboard keys of its text fields are read here, as the main window's and
+        // the separate Mix window's are in theirs.
+        crate::shortcuts::clipboard_keys(ui.ctx(), &[]);
         // ⌘W closes the dialog's window, as its close button does.
         // `|=`: a second pass in the frame sees the key no more.
         closed |= ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::W));
+        if !modal {
+            closed |= escape_closes(ui.ctx(), key);
+            crate::shortcuts::leave_keys_to_session(ui.ctx());
+        }
         if !open {
             ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
         }
@@ -160,6 +167,7 @@ pub(crate) fn show_as(
             let size = ui.ctx().input(|input| input.viewport().inner_rect).map_or(placement.size, |rect| rect.size());
             ui.ctx().data_mut(|data| data.insert_temp(key, Placement { size, ..placement }));
             closed |= ui.ctx().input(|input| input.viewport().close_requested());
+            end_pass(ui.ctx(), key);
             return;
         }
         let style = ui.style().clone();
@@ -194,8 +202,88 @@ pub(crate) fn show_as(
         }
         ui.ctx().data_mut(|data| data.insert_temp(key, Placement { position, size, zoom }));
         closed |= ui.ctx().input(|input| input.viewport().close_requested());
+        end_pass(ui.ctx(), key);
     });
     closed
+}
+
+/// A held Escape can repeat or come up in a different window. Mark repeats before the runtime routes Cancel.
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+pub(crate) struct Escape {
+    held: bool,
+}
+
+#[cfg(target_os = "macos")]
+impl egui::Plugin for Escape {
+    fn debug_name(&self) -> &'static str {
+        "soundcraft.escape"
+    }
+
+    fn input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
+        if !native(ctx) {
+            self.held = false;
+            return;
+        }
+        if !input.focused && input.viewports.values().all(|v| v.focused == Some(false)) {
+            self.held = false;
+        }
+        for event in &mut input.events {
+            if let egui::Event::Key { key: egui::Key::Escape, pressed, repeat, .. } = event {
+                *repeat |= *pressed && self.held;
+                self.held = *pressed;
+            }
+        }
+    }
+}
+
+/// Whether a fresh Escape closes the tool window whose pass this is, as it closes the topmost floating one where they
+/// are egui windows (`panels::escape`): not one a menu, a text field or a drag of the window takes. egui ends those
+/// before the window draws, so the last pass says whether there was one ([`end_pass`]).
+fn escape_closes(ctx: &Context, key: Id) -> bool {
+    let taken = ctx.data(|data| data.get_temp::<bool>(key.with("busy"))).unwrap_or(false) || ctx.dragged_id().is_some();
+    !taken && crate::framework::take_escape(ctx)
+}
+
+fn typing_key() -> Id {
+    Id::unique("soundcraft.os_dialog.typing")
+}
+
+/// End of a dialog window's pass: whether a menu, a text field or a drag takes its next Escape, and whether a text
+/// field of this window, the one in front, has the keyboard ([`text_focused`]).
+fn end_pass(ctx: &Context, key: Id) {
+    let typing = ctx.text_edit_focused();
+    let busy = typing || egui::Popup::is_any_open(ctx) || ctx.dragged_id().is_some();
+    let front = ctx.input(|input| input.focused);
+    let pass = ctx.cumulative_pass_nr_for(ViewportId::ROOT);
+    ctx.data_mut(|data| {
+        data.insert_temp(key.with("busy"), busy);
+        if typing && front {
+            data.insert_temp(typing_key(), pass);
+        }
+    });
+}
+
+/// Whether a text field of a dialog in a window of its own has the keyboard. egui keeps the focus per window, so the
+/// main window does not know: the menu bar asks, to leave that field the Edit keys as it does for a field of the main
+/// window. True for the pass after too, as [`take_modal`] is.
+pub fn text_focused(ctx: &Context) -> bool {
+    let pass = ctx.cumulative_pass_nr_for(ViewportId::ROOT);
+    ctx.data(|data| data.get_temp::<u64>(typing_key())).is_some_and(|noted| noted + 1 >= pass)
+}
+
+/// Shows a tool window, modeless, that `open` says is shown: [`show`], closed by its close button or Escape.
+pub(crate) fn tool(ctx: &Context, window: egui::Window<'_>, open: &mut bool, title: &str, size: Size, body: impl FnMut(&mut Ui)) {
+    tool_as(ctx, window, open, title, true, size, body);
+}
+
+pub(crate) fn tool_as(ctx: &Context, window: egui::Window<'_>, open: &mut bool, title: &str, panel: bool, size: Size, body: impl FnMut(&mut Ui)) {
+    if native(ctx) {
+        *open &= !show_as(ctx, window, title, false, panel, size, body);
+    } else {
+        let shown = window.open(&mut *open).show(ctx, body);
+        crate::panels::escape_window(ctx, &shown, open);
+    }
 }
 
 #[cfg(test)]
