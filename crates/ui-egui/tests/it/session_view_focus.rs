@@ -549,6 +549,27 @@ mod native {
     }
 
     #[test]
+    fn native_recovery_keeps_bounce_out_until_escape() {
+        let (ctx, _) = desktop();
+        let mut app = SoundApp::new(soundcraft_engine::Engine::default(), None, Services::default());
+        let enabled = |app: &SoundApp| menus::item_state(app, "File > Bounce Mix...", Some("file.bounce_mix")).0;
+        assert!(enabled(&app));
+        app.leftovers.push(soundcraft_engine::autosave::Leftover {
+            dir: std::env::temp_dir().join("soundcraft-test-not-a-session"),
+            name: "Song".into(),
+            origin: None,
+            saved: std::time::SystemTime::now(),
+            recording: false,
+        });
+        frames(&ctx, &mut app, vec![]);
+        assert_ne!(FRONT.get(), ViewportId::ROOT);
+        assert!(!enabled(&app));
+        frames(&ctx, &mut app, key_tap(Key::Escape, Modifiers::NONE));
+        assert!(app.leftovers.is_empty());
+        assert!(enabled(&app));
+    }
+
+    #[test]
     fn in_front_of_the_edit_window_a_dialogs_field_takes_a_paste() {
         let (ctx, mut app) = desktop();
         app.run("setup.preferences", json!({"value": true})).unwrap();
